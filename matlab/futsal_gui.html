@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Futsal study explorer</title>
+<style>
+:root {
+  --bg: #f4f6f7;
+  --surface: #ffffff;
+  --border: #d5dbe0;
+  --text: #1c2228;
+  --text-2: #46515b;
+  --accent: #0f6b73;
+  --accent-hover: #0b5258;
+  --best: #e3f2f3;
+  --danger: #a12626;
+  --space-xs: 4px; --space-sm: 8px; --space-md: 14px; --space-lg: 20px;
+  --radius: 6px;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--text); font-family: var(--font);
+  font-size: 13px; line-height: 1.4; padding: var(--space-md);
+  overflow-y: auto;
+}
+h1 { font-size: 16px; margin: 0 0 var(--space-md); font-weight: 650; }
+section {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: var(--space-md); margin-bottom: var(--space-md);
+}
+h2 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2);
+     margin: 0 0 var(--space-sm); font-weight: 650; }
+label { display: block; }
+select, input[type="number"] {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: #fff; color: var(--text); font: inherit;
+}
+.arm { display: flex; align-items: center; gap: var(--space-sm); padding: 3px 0; cursor: pointer; }
+.arm input { margin: 0; width: 16px; height: 16px; }
+.chip { width: 22px; height: 4px; border-radius: 2px; flex: none; }
+.arm .id { font-weight: 650; min-width: 26px; }
+.arm .nm { color: var(--text-2); }
+.row { display: flex; gap: var(--space-sm); }
+.row > * { flex: 1; }
+button {
+  font: inherit; padding: 7px 10px; border-radius: var(--radius); cursor: pointer;
+  border: 1px solid var(--border); background: #fff; color: var(--text); width: 100%;
+  margin-top: var(--space-sm);
+}
+button:hover:not(:disabled) { background: #eef1f3; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.small { font-size: 12px; color: var(--text-2); margin-top: var(--space-xs); }
+.check { display: flex; align-items: center; gap: 6px; margin-top: var(--space-sm); color: var(--text-2); }
+#status { min-height: 18px; font-size: 12px; color: var(--text-2); }
+#status.err { color: var(--danger); }
+#status.busy::before { content: "\25CF  "; color: var(--accent); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 3px; text-align: right; border-bottom: 1px solid var(--border); font-size: 12px; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-2); font-weight: 600; }
+td.best { background: var(--best); font-weight: 650; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<h1>Futsal study explorer</h1>
+
+<section aria-labelledby="h-sc">
+  <h2 id="h-sc">Scenario</h2>
+  <label for="scenario" class="small" style="margin:0 0 4px">Results shown in the four plots</label>
+  <select id="scenario"></select>
+</section>
+
+<section aria-labelledby="h-arm">
+  <h2 id="h-arm">Controllers</h2>
+  <div id="arms"></div>
+</section>
+
+<section aria-labelledby="h-met">
+  <h2 id="h-met">Metrics (shaded = best of selection)</h2>
+  <table id="metrics"><thead></thead><tbody></tbody></table>
+  <div class="small" id="metNote"></div>
+</section>
+
+<section aria-labelledby="h-act">
+  <h2 id="h-act">Actions</h2>
+  <button id="btnReload">Reload saved results</button>
+  <button id="btnFigs">Show the study figures</button>
+  <button id="btnExport">Export these plots&hellip;</button>
+  <button id="btnOpen">Open first selected model in Simulink</button>
+</section>
+
+<section aria-labelledby="h-run">
+  <h2 id="h-run">Run the study</h2>
+  <label for="nmc" class="small" style="margin:0 0 4px">Monte-Carlo samples (used only if not yet saved, or when recomputing)</label>
+  <input type="number" id="nmc" min="0" max="200" step="1" value="20">
+  <label class="check"><input type="checkbox" id="force"> Recompute everything (rebuilds models, slow)</label>
+  <button class="primary" id="btnRun">Run study</button>
+  <div class="small">MATLAB is busy while a study runs and cannot be cancelled from here. Press Ctrl+C in the Command Window to abort.</div>
+</section>
+
+<div id="status" role="status" aria-live="polite"></div>
+
+<script type="text/javascript">
+let hc = null;
+let state = { has: false, arms: [], names: [], colors: [], scenarios: [], scenario: "", selected: new Set(), busy: false };
+const norm = x => (x === undefined || x === null) ? [] : (Array.isArray(x) ? x : [x]);
+const $ = id => document.getElementById(id);
+const COLS = ["IAE v (m)", "IAE \u03C9 (rad)", "Peak I (A)", "Min Vb (V)", "Traction", "t90 (s)"];
+
+function setup(htmlComponent) {
+  hc = htmlComponent;
+  hc.addEventListener("Init", function (e) { onInit(e.Data); });
+  hc.addEventListener("Metrics", function (e) { renderMetrics(e.Data); });
+  hc.addEventListener("Status", function (e) { setStatus(e.Data, ""); });
+  hc.addEventListener("Busy", function (e) { setBusy(true); setStatus(e.Data, "busy"); });
+  hc.addEventListener("Done", function (e) { setBusy(false); setStatus(e.Data, ""); });
+  hc.addEventListener("Error", function (e) { setBusy(false); setStatus(e.Data, "err"); });
+  bind();
+  hc.sendEventToMATLAB("Ready", "");
+}
+
+function bind() {
+  $("scenario").addEventListener("change", function () { state.scenario = this.value; sendSelect(); });
+  $("btnReload").addEventListener("click", function () { hc.sendEventToMATLAB("Reload", ""); });
+  $("btnFigs").addEventListener("click", function () { hc.sendEventToMATLAB("ShowFigures", ""); });
+  $("btnExport").addEventListener("click", function () { hc.sendEventToMATLAB("Export", ""); });
+  $("btnOpen").addEventListener("click", function () {
+    const first = state.arms.find(a => state.selected.has(a));
+    if (!first) { setStatus("Select at least one controller first.", "err"); return; }
+    hc.sendEventToMATLAB("OpenModel", { arm: first, scenario: state.scenario });
+  });
+  $("btnRun").addEventListener("click", function () {
+    let n = parseInt($("nmc").value, 10);
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n > 200) n = 200;
+    $("nmc").value = n;
+    hc.sendEventToMATLAB("RunStudy", { nMC: n, force: $("force").checked });
+  });
+}
+
+function onInit(d) {
+  state.has = !!d.has;
+  state.arms = norm(d.arms);
+  state.names = norm(d.names);
+  state.colors = norm(d.colors);
+  state.scenarios = norm(d.scenarios);
+  if (!state.scenario || state.scenarios.indexOf(state.scenario) < 0) {
+    state.scenario = state.scenarios.indexOf("sharp_turn") >= 0 ? "sharp_turn" : (state.scenarios[0] || "");
+  }
+  if (state.selected.size === 0) state.arms.forEach(a => state.selected.add(a));
+  state.selected = new Set(state.arms.filter(a => state.selected.has(a)));
+
+  const sel = $("scenario");
+  sel.innerHTML = "";
+  state.scenarios.forEach(s => {
+    const o = document.createElement("option");
+    o.value = s; o.textContent = s.replace(/_/g, " ");
+    sel.appendChild(o);
+  });
+  sel.value = state.scenario;
+
+  const box = $("arms");
+  box.innerHTML = "";
+  state.arms.forEach((a, i) => {
+    const l = document.createElement("label");
+    l.className = "arm";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = state.selected.has(a);
+    cb.addEventListener("change", function () {
+      if (cb.checked) state.selected.add(a); else state.selected.delete(a);
+      sendSelect();
+    });
+    const chip = document.createElement("span");
+    chip.className = "chip"; chip.style.background = state.colors[i] || "#555";
+    const id = document.createElement("span"); id.className = "id"; id.textContent = a;
+    const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = state.names[i] || "";
+    l.append(cb, chip, id, nm);
+    box.appendChild(l);
+  });
+  setStatus(state.has ? "" : "No saved results yet. Press Run study.", state.has ? "" : "err");
+  sendSelect();
+}
+
+function sendSelect() {
+  const arms = state.arms.filter(a => state.selected.has(a)).join(",");
+  hc.sendEventToMATLAB("Select", { scenario: state.scenario, arms: arms });
+}
+
+function renderMetrics(d) {
+  const head = $("metrics").tBodies[0], th = $("metrics").tHead;
+  th.innerHTML = ""; head.innerHTML = "";
+  const rows = norm(d.rows);
+  if (rows.length === 0) { $("metNote").textContent = state.has ? "No controller selected." : ""; return; }
+  const tr = document.createElement("tr");
+  const h0 = document.createElement("th"); h0.textContent = "Arm"; tr.appendChild(h0);
+  COLS.forEach(c => { const t = document.createElement("th"); t.textContent = c; tr.appendChild(t); });
+  th.appendChild(tr);
+  rows.forEach(r => {
+    const row = document.createElement("tr");
+    const c0 = document.createElement("td"); c0.textContent = r.arm; row.appendChild(c0);
+    const cells = norm(r.cells), best = norm(r.best);
+    cells.forEach((v, j) => {
+      const td = document.createElement("td"); td.textContent = v;
+      if (best[j] === 1) td.className = "best";
+      row.appendChild(td);
+    });
+    head.appendChild(row);
+  });
+  $("metNote").textContent = "Metrics are for the nominal run of this scenario. All parameters in the study are assumed, not measured.";
+}
+
+function setStatus(msg, cls) {
+  const s = $("status"); s.textContent = msg || ""; s.className = cls || "";
+}
+function setBusy(b) {
+  state.busy = b;
+  document.querySelectorAll("button").forEach(x => { x.disabled = b; });
+}
+</script>
+</body>
+</html>
